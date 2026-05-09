@@ -1,0 +1,599 @@
+{
+  "name": "Telegram → Notion Todo Router v2",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "sch1",
+      "name": "10초마다",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const TG = $('환경변수').item.json.tgToken;\nconst sd = $getWorkflowStaticData('global');\nconst offset = sd.offset || 0;\nconst url = 'https://api.telegram.org/bot' + TG + '/getUpdates?offset=' + offset + '&timeout=0';\nreturn [{ json: { tgUrl: url, offset: offset } }];"
+      },
+      "id": "off0",
+      "name": "준비",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.tgUrl }}",
+        "options": {}
+      },
+      "id": "tg1",
+      "name": "TG폴링",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const TG = $('환경변수').item.json.tgToken;\nconst results = $input.first().json.result || [];\nconst sd = $getWorkflowStaticData('global');\nconst BOT = 'https://api.telegram.org/bot' + TG;\nlet confirmUrl = BOT + '/getMe';\nif (results.length > 0) {\n  const newOffset = Math.max(...results.map(r => r.update_id)) + 1;\n  sd.offset = newOffset;\n  confirmUrl = BOT + '/getUpdates?offset=' + newOffset + '&timeout=0';\n}\nreturn [{ json: { confirmUrl: confirmUrl, results: results } }];"
+      },
+      "id": "save1",
+      "name": "오프셋저장",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.confirmUrl }}",
+        "options": {
+          "neverError": true
+        }
+      },
+      "id": "conf1",
+      "name": "TG컨펌",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const data = $('오프셋저장').first().json;\nconst results = data.results || [];\nconst filtered = results.filter(r => r.message && r.message.text && r.message.from.id === 5597102671);\nif (filtered.length === 0) return [];\nreturn filtered.flatMap(r => {\n  const chatId = r.message.chat.id;\n  const lines = r.message.text.split('\\n').map(l => l.trim()).filter(l => l.length > 0);\n  return lines.map(line => ({ json: { task: line, chat_id: chatId } }));\n});"
+      },
+      "id": "filt1",
+      "name": "필터+분리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.z.ai/api/anthropic/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.GLM_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"model\":\"glm-4.5-air\",\"max_tokens\":256,\"system\":\"오늘: {{ $now.toFormat('yyyy-MM-dd') }}. 한국어 할일 메시지를 분석해서 JSON으로 출력.\\n\\n액션: list(보여줘/뭐있어/리스트/목록/전체), done(완료/했어/끝났어/다했어), add(나머지).\\n카테고리: 회사/집/개인/학교/미분류.\\ntask: 날짜/기간 표현을 제외한 핵심 할일 내용만.\\n우선순위: 급해/빨리/중요=높음, 나중에/여유=낮음, 나머지=보통.\\n\\n날짜 규칙:\\n- 단일날짜: date_start만 설정, date_end는 빈문자열\\n- 기간(~/-/부터~까지): date_start와 date_end 모두 설정\\n- 상대날짜→절대 YYYY-MM-DD 변환\\n- end에 월/년이 생략되면 start에서 상속\\n\\n예시:\\n'5월20일~22일 대전 출장' → task:'대전 출장', date_start:'2026-05-20', date_end:'2026-05-22'\\n'다음주 월요일 회의' → task:'회의', date_start:'2026-05-11', date_end:''\\n'보고서 제출' → task:'보고서 제출', date_start:'', date_end:''\\n\\n반드시 JSON만 출력: {\\\"action\\\":\\\"\\\",\\\"category\\\":\\\"\\\",\\\"task\\\":\\\"\\\",\\\"date_start\\\":\\\"\\\",\\\"date_end\\\":\\\"\\\",\\\"priority\\\":\\\"\\\"}\",\"messages\":[{\"role\":\"user\",\"content\":\"{{ $json.task }}\"}]}",
+        "options": {}
+      },
+      "id": "glm1",
+      "name": "GLM분류",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const DB = $('환경변수').item.json.notionDb;\nconst validCats = ['회사','집','개인','학교'];\nconst validActions = ['add','list','done'];\nconst validPri = ['높음','보통','낮음'];\nconst dateRe = /^\\d{4}-\\d{2}-\\d{2}$/;\nconst tasks = $('필터+분리').all();\nconst glmResults = $input.all();\nconst output = [];\n\n// Fallback: parse Korean date range from original text\nfunction parseDateRange(text) {\n  const now = new Date();\n  const y = now.getFullYear();\n  // Match patterns: M월D일~D일, M월 D일~D일, M월D일~M월D일, M월 D일부터 M월 D일까지\n  const rangeMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일\\s*(?:~|부터\\s*|\\-)\\s*(?:(\\d{1,2})월\\s*)?(\\d{1,2})일/);\n  if (rangeMatch) {\n    const m1 = parseInt(rangeMatch[1]);\n    const d1 = parseInt(rangeMatch[2]);\n    const m2 = rangeMatch[3] ? parseInt(rangeMatch[3]) : m1;\n    const d2 = parseInt(rangeMatch[4]);\n    const ds = `${y}-${String(m1).padStart(2,'0')}-${String(d1).padStart(2,'0')}`;\n    const de = `${y}-${String(m2).padStart(2,'0')}-${String(d2).padStart(2,'0')}`;\n    return { start: ds, end: de };\n  }\n  // Match single date: M월D일\n  const singleMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일/);\n  if (singleMatch) {\n    const m = parseInt(singleMatch[1]);\n    const d = parseInt(singleMatch[2]);\n    return { start: `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`, end: '' };\n  }\n  return null;\n}\n\nfor (let i = 0; i < glmResults.length; i++) {\n  let action = 'add', category = '미분류', task = '', dateStart = '', dateEnd = '', priority = '보통';\n  try {\n    const resp = glmResults[i].json;\n    let text = '';\n    if (Array.isArray(resp.content)) text = resp.content[0].text.trim();\n    else if (typeof resp.content === 'string') text = resp.content.trim();\n    const match = text.match(/\\{[\\s\\S]*?\\}/);\n  if (match) {\n      const p = JSON.parse(match[0]);\n      if (validActions.includes(p.action)) action = p.action;\n      if (validCats.includes(p.category)) category = p.category;\n      if (p.task) task = p.task;\n      if (p.date_start && dateRe.test(p.date_start)) dateStart = p.date_start;\n      if (p.date_end && dateRe.test(p.date_end)) dateEnd = p.date_end;\n      if (validPri.includes(p.priority)) priority = p.priority;\n    }\n  } catch(e) {}\n\n  const prev = tasks[i].json;\n  if (!task) task = prev.task;\n\n  // Fallback: if GLM missed dates, parse from original text\n  if (!dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb) { dateStart = fb.start; dateEnd = fb.end; }\n  }\n  // Fallback: if GLM got start but missed end, check if original has range\n  if (dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb && fb.end) dateEnd = fb.end;\n  }\n  const chatId = Number(prev.chat_id);\n\n  // Date display string\n  let dateDisplay = '';\n  if (dateStart && dateEnd) dateDisplay = ` 📅${dateStart}~${dateEnd}`;\n  else if (dateStart) dateDisplay = ` 📅${dateStart}`;\n  else if (dateEnd) dateDisplay = ` 📅${dateEnd}`;\n\n  // Build Notion body for add action\n  const notionProps = {\n    '이름': { 'title': [{ 'text': { 'content': task } }] },\n    '카테고리': { 'rich_text': [{ 'text': { 'content': category } }] }\n  };\n  if (dateStart || dateEnd) {\n    const dateObj = {};\n    if (dateStart) dateObj.start = dateStart;\n    if (dateEnd) dateObj.end = dateEnd;\n    notionProps['날짜'] = { 'date': dateObj };\n  }\n  if (priority) notionProps['우선순위'] = { 'select': { 'name': priority } };\n  const notionBody = JSON.stringify({\n    parent: { database_id: DB },\n    properties: notionProps\n  });\n\n  // Build Notion query body for list action\n  let listFilter;\n  if (category !== '미분류') {\n    listFilter = { 'and': [\n      { property: '상태', status: { does_not_equal: '완료' } },\n      { property: '카테고리', rich_text: { equals: category } }\n    ]};\n  } else {\n    listFilter = { property: '상태', status: { does_not_equal: '완료' } };\n  }\n  const listBody = JSON.stringify({ filter: listFilter });\n\n  // Build Notion search body for done action\n  const searchBody = JSON.stringify({\n    filter: {\n      'and': [\n        { property: '상태', status: { does_not_equal: '완료' } },\n        { property: '이름', title: { contains: task } }\n      ]\n    },\n    page_size: 1\n  });\n\n  output.push({ json: {\n    action, category, task, dateStart, dateEnd, dateDisplay, priority, chat_id: chatId,\n    notionBody, listBody, searchBody\n  }});\n}\nreturn output;"
+      },
+      "id": "parse1",
+      "name": "결과파싱",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{ $json.action }}",
+        "rules": {
+          "rules": [
+            {
+              "value2": "add",
+              "output": 0
+            },
+            {
+              "value2": "list",
+              "output": 1
+            },
+            {
+              "value2": "done",
+              "output": 2
+            }
+          ]
+        },
+        "fallbackOutput": 0,
+        "options": {}
+      },
+      "id": "switch1",
+      "name": "액션라우팅",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/pages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.NOTION_API_KEY }}"
+            },
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.notionBody }}",
+        "options": {}
+      },
+      "id": "notion-add",
+      "name": "Notion추가",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -250
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"chat_id\":{{ $('결과파싱').item.json.chat_id }},\"text\":\"✅ [{{ $('결과파싱').item.json.category }}] {{ $('결과파싱').item.json.task }}{{ $('결과파싱').item.json.dateDisplay }}{{ $('결과파싱').item.json.priority !== '보통' ? ' ⚡' + $('결과파싱').item.json.priority : '' }}\"}",
+        "options": {}
+      },
+      "id": "tg-add",
+      "name": "TG추가확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        -250
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.notion.com/v1/databases/' + $env.NOTION_DATABASE_ID + '/query' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.NOTION_API_KEY }}"
+            },
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.listBody }}",
+        "options": {}
+      },
+      "id": "notion-list",
+      "name": "Notion조회",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const resp = $input.first().json;\nconst pages = resp.results || [];\nconst parsed = $('결과파싱').first().json;\nconst category = parsed.category;\nconst chatId = parsed.chat_id;\n\nif (pages.length === 0) {\n  const msg = category !== '미분류' ? `${category} 할 일이 없어!` : '할 일이 없어!';\n  return [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text: msg }) } }];\n}\n\nconst lines = pages.map((p, i) => {\n  const title = p.properties['이름']?.title?.[0]?.plain_text || '제목없음';\n  const cat = p.properties['카테고리']?.rich_text?.[0]?.plain_text || '';\n  const dateProp = p.properties['날짜']?.date;\n  let dateStr = '';\n  if (dateProp) {\n    if (dateProp.end) dateStr = ` ⏰${dateProp.start}~${dateProp.end}`;\n    else if (dateProp.start) dateStr = ` ⏰${dateProp.start}`;\n  }\n  const pri = p.properties['우선순위']?.select?.name;\n  const priStr = (pri && pri !== '보통') ? ` ⚡${pri}` : '';\n  return `${i+1}. [${cat}] ${title}${dateStr}${priStr}`;\n});\n\nconst header = category !== '미분류' ? `📋 ${category} 할 일 (${pages.length}개)` : `📋 전체 할 일 (${pages.length}개)`;\nconst text = `${header}\\n${lines.join('\\n')}`;\n\nreturn [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text }) } }];"
+      },
+      "id": "list-fmt",
+      "name": "리스트포맷",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.tgBody }}",
+        "options": {}
+      },
+      "id": "tg-list",
+      "name": "TG리스트",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.notion.com/v1/databases/' + $env.NOTION_DATABASE_ID + '/query' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.NOTION_API_KEY }}"
+            },
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.searchBody }}",
+        "options": {}
+      },
+      "id": "notion-search",
+      "name": "Notion검색",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const resp = $input.first().json;\nconst pages = resp.results || [];\nconst parsed = $('결과파싱').first().json;\nconst chatId = parsed.chat_id;\nconst task = parsed.task;\n\nif (pages.length === 0) {\n  return [{ json: { chat_id: chatId, pageId: null, tgBody: JSON.stringify({ chat_id: chatId, text: `🤔 '${task}' 찾을 수 없어!` }) } }];\n}\n\nconst page = pages[0];\nconst title = page.properties['이름']?.title?.[0]?.plain_text || task;\nconst pageId = page.id;\n\nreturn [{ json: { chat_id: chatId, pageId, title, updateBody: JSON.stringify({ properties: { '상태': { status: { name: '완료' } } } }), tgBody: JSON.stringify({ chat_id: chatId, text: `✅ '${title}' 완료 처리했어!` }) } }];"
+      },
+      "id": "done-extract",
+      "name": "완료추출",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $json.pageId }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "={{ 'Bearer ' + $env.NOTION_API_KEY }}"
+            },
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.updateBody }}",
+        "options": {}
+      },
+      "id": "notion-update",
+      "name": "Notion상태변경",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://api.telegram.org/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.tgBody }}",
+        "options": {}
+      },
+      "id": "tg-done",
+      "name": "TG완료확인",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        250
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "tgToken",
+              "value": "={{ $env.TELEGRAM_BOT_TOKEN }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "notionDb",
+              "value": "={{ $env.NOTION_DATABASE_ID }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "env0",
+      "name": "환경변수",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        110,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "10초마다": {
+      "main": [
+        [
+          {
+            "node": "환경변수",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "준비": {
+      "main": [
+        [
+          {
+            "node": "TG폴링",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "TG폴링": {
+      "main": [
+        [
+          {
+            "node": "오프셋저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "오프셋저장": {
+      "main": [
+        [
+          {
+            "node": "TG컨펌",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "필터+분리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "필터+분리": {
+      "main": [
+        [
+          {
+            "node": "GLM분류",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GLM분류": {
+      "main": [
+        [
+          {
+            "node": "결과파싱",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "결과파싱": {
+      "main": [
+        [
+          {
+            "node": "액션라우팅",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "액션라우팅": {
+      "main": [
+        [
+          {
+            "node": "Notion추가",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notion조회",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notion검색",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion추가": {
+      "main": [
+        [
+          {
+            "node": "TG추가확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion조회": {
+      "main": [
+        [
+          {
+            "node": "리스트포맷",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "리스트포맷": {
+      "main": [
+        [
+          {
+            "node": "TG리스트",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion검색": {
+      "main": [
+        [
+          {
+            "node": "완료추출",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "완료추출": {
+      "main": [
+        [
+          {
+            "node": "Notion상태변경",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notion상태변경": {
+      "main": [
+        [
+          {
+            "node": "TG완료확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "환경변수": {
+      "main": [
+        [
+          {
+            "node": "준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
