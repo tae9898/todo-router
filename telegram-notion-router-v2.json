@@ -97,6 +97,52 @@
     },
     {
       "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const items = $input.all();\nconst output = [];\nconst commands = {\n  '오늘': { category: '미분류', dateFilter: 'today', label: '오늘 할 일' },\n  '오늘할일': { category: '미분류', dateFilter: 'today', label: '오늘 할 일' },\n  '전체': { category: '미분류', label: '전체 할 일' },\n  '전체할일': { category: '미분류', label: '전체 할 일' },\n  '보여줘': { category: '미분류', label: '전체 할 일' },\n  '리스트': { category: '미분류', label: '전체 할 일' },\n  '회사': { category: '회사', label: '회사 할 일' },\n  '회사할일': { category: '회사', label: '회사 할 일' },\n  '집': { category: '집', label: '집 할 일' },\n  '집할일': { category: '집', label: '집 할 일' },\n  '개인': { category: '개인', label: '개인 할 일' },\n  '개인할일': { category: '개인', label: '개인 할 일' },\n  '학교': { category: '학교', label: '학교 할 일' },\n  '학교할일': { category: '학교', label: '학교 할 일' },\n};\n\nfor (const item of items) {\n  const task = item.json.task;\n  const chatId = item.json.chat_id;\n  const clean = task.trim().replace(/\\s+/g, '');\n  const cmd = commands[clean];\n\n  if (cmd) {\n    const today = new Date().toISOString().split('T')[0];\n    const and = [{ property: '상태', status: { does_not_equal: '완료' } }];\n    if (cmd.category !== '미분류') {\n      and.push({ property: '카테고리', rich_text: { equals: cmd.category } });\n    }\n    if (cmd.dateFilter === 'today') {\n      and.push({ property: '날짜', date: { on_or_before: today } });\n      and.push({ property: '날짜', date: { on_or_after: today } });\n    }\n    const listFilter = and.length === 1 ? and[0] : { and };\n    output.push({ json: {\n      action: 'list', category: cmd.category, task: clean,\n      dateStart: '', dateEnd: '', dateDisplay: '', priority: '보통',\n      chat_id: chatId, notionBody: '',\n      listBody: JSON.stringify({ filter: listFilter }),\n      searchBody: '', listLabel: cmd.label, skipGLM: true\n    }});\n  } else {\n    output.push(item);\n  }\n}\nreturn output;"
+      },
+      "id": "cmd-det",
+      "name": "명령어처리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        990,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cmd-check",
+              "leftValue": "={{ $json.skipGLM }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cmd-if",
+      "name": "명령어분기",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1045,
+        0
+      ]
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "https://api.z.ai/api/anthropic/v1/messages",
         "sendHeaders": true,
@@ -129,7 +175,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const DB = $('환경변수').item.json.notionDb;\nconst validCats = ['회사','집','개인','학교'];\nconst validActions = ['add','list','done'];\nconst validPri = ['높음','보통','낮음'];\nconst dateRe = /^\\d{4}-\\d{2}-\\d{2}$/;\nconst tasks = $('필터+분리').all();\nconst glmResults = $input.all();\nconst output = [];\n\n// Fallback: parse Korean date range from original text\nfunction parseDateRange(text) {\n  const now = new Date();\n  const y = now.getFullYear();\n  // Match patterns: M월D일~D일, M월 D일~D일, M월D일~M월D일, M월 D일부터 M월 D일까지\n  const rangeMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일\\s*(?:~|부터\\s*|\\-)\\s*(?:(\\d{1,2})월\\s*)?(\\d{1,2})일/);\n  if (rangeMatch) {\n    const m1 = parseInt(rangeMatch[1]);\n    const d1 = parseInt(rangeMatch[2]);\n    const m2 = rangeMatch[3] ? parseInt(rangeMatch[3]) : m1;\n    const d2 = parseInt(rangeMatch[4]);\n    const ds = `${y}-${String(m1).padStart(2,'0')}-${String(d1).padStart(2,'0')}`;\n    const de = `${y}-${String(m2).padStart(2,'0')}-${String(d2).padStart(2,'0')}`;\n    return { start: ds, end: de };\n  }\n  // Match single date: M월D일\n  const singleMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일/);\n  if (singleMatch) {\n    const m = parseInt(singleMatch[1]);\n    const d = parseInt(singleMatch[2]);\n    return { start: `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`, end: '' };\n  }\n  return null;\n}\n\nfor (let i = 0; i < glmResults.length; i++) {\n  let action = 'add', category = '미분류', task = '', dateStart = '', dateEnd = '', priority = '보통';\n  try {\n    const resp = glmResults[i].json;\n    let text = '';\n    if (Array.isArray(resp.content)) text = resp.content[0].text.trim();\n    else if (typeof resp.content === 'string') text = resp.content.trim();\n    const match = text.match(/\\{[\\s\\S]*?\\}/);\n  if (match) {\n      const p = JSON.parse(match[0]);\n      if (validActions.includes(p.action)) action = p.action;\n      if (validCats.includes(p.category)) category = p.category;\n      if (p.task) task = p.task;\n      if (p.date_start && dateRe.test(p.date_start)) dateStart = p.date_start;\n      if (p.date_end && dateRe.test(p.date_end)) dateEnd = p.date_end;\n      if (validPri.includes(p.priority)) priority = p.priority;\n    }\n  } catch(e) {}\n\n  const prev = tasks[i].json;\n  if (!task) task = prev.task;\n\n  // Fallback: if GLM missed dates, parse from original text\n  if (!dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb) { dateStart = fb.start; dateEnd = fb.end; }\n  }\n  // Fallback: if GLM got start but missed end, check if original has range\n  if (dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb && fb.end) dateEnd = fb.end;\n  }\n  const chatId = Number(prev.chat_id);\n\n  // Date display string\n  let dateDisplay = '';\n  if (dateStart && dateEnd) dateDisplay = ` 📅${dateStart}~${dateEnd}`;\n  else if (dateStart) dateDisplay = ` 📅${dateStart}`;\n  else if (dateEnd) dateDisplay = ` 📅${dateEnd}`;\n\n  // Build Notion body for add action\n  const notionProps = {\n    '이름': { 'title': [{ 'text': { 'content': task } }] },\n    '카테고리': { 'rich_text': [{ 'text': { 'content': category } }] }\n  };\n  if (dateStart || dateEnd) {\n    const dateObj = {};\n    if (dateStart) dateObj.start = dateStart;\n    if (dateEnd) dateObj.end = dateEnd;\n    notionProps['날짜'] = { 'date': dateObj };\n  }\n  if (priority) notionProps['우선순위'] = { 'select': { 'name': priority } };\n  const notionBody = JSON.stringify({\n    parent: { database_id: DB },\n    properties: notionProps\n  });\n\n  // Build Notion query body for list action\n  let listFilter;\n  if (category !== '미분류') {\n    listFilter = { 'and': [\n      { property: '상태', status: { does_not_equal: '완료' } },\n      { property: '카테고리', rich_text: { equals: category } }\n    ]};\n  } else {\n    listFilter = { property: '상태', status: { does_not_equal: '완료' } };\n  }\n  const listBody = JSON.stringify({ filter: listFilter });\n\n  // Build Notion search body for done action\n  const searchBody = JSON.stringify({\n    filter: {\n      'and': [\n        { property: '상태', status: { does_not_equal: '완료' } },\n        { property: '이름', title: { contains: task } }\n      ]\n    },\n    page_size: 1\n  });\n\n  output.push({ json: {\n    action, category, task, dateStart, dateEnd, dateDisplay, priority, chat_id: chatId,\n    notionBody, listBody, searchBody\n  }});\n}\nreturn output;"
+        "jsCode": "const DB = $('환경변수').item.json.notionDb;\nconst validCats = ['회사','집','개인','학교'];\nconst validActions = ['add','list','done'];\nconst validPri = ['높음','보통','낮음'];\nconst dateRe = /^\\d{4}-\\d{2}-\\d{2}$/;\nconst tasks = $('필터+분리').all();\nconst glmResults = $input.all();\nconst output = [];\n\n// Fallback: parse Korean date range from original text\nfunction parseDateRange(text) {\n  const now = new Date();\n  const y = now.getFullYear();\n  // Match patterns: M월D일~D일, M월 D일~D일, M월D일~M월D일, M월 D일부터 M월 D일까지\n  const rangeMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일\\s*(?:~|부터\\s*|\\-)\\s*(?:(\\d{1,2})월\\s*)?(\\d{1,2})일/);\n  if (rangeMatch) {\n    const m1 = parseInt(rangeMatch[1]);\n    const d1 = parseInt(rangeMatch[2]);\n    const m2 = rangeMatch[3] ? parseInt(rangeMatch[3]) : m1;\n    const d2 = parseInt(rangeMatch[4]);\n    const ds = `${y}-${String(m1).padStart(2,'0')}-${String(d1).padStart(2,'0')}`;\n    const de = `${y}-${String(m2).padStart(2,'0')}-${String(d2).padStart(2,'0')}`;\n    return { start: ds, end: de };\n  }\n  // Match single date: M월D일\n  const singleMatch = text.match(/(\\d{1,2})월\\s*(\\d{1,2})일/);\n  if (singleMatch) {\n    const m = parseInt(singleMatch[1]);\n    const d = parseInt(singleMatch[2]);\n    return { start: `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`, end: '' };\n  }\n  return null;\n}\n\nfor (let i = 0; i < glmResults.length; i++) {\n  let action = 'add', category = '미분류', task = '', dateStart = '', dateEnd = '', priority = '보통';\n  try {\n    const resp = glmResults[i].json;\n    let text = '';\n    if (Array.isArray(resp.content)) text = resp.content[0].text.trim();\n    else if (typeof resp.content === 'string') text = resp.content.trim();\n    const match = text.match(/\\{[\\s\\S]*?\\}/);\n  if (match) {\n      const p = JSON.parse(match[0]);\n      if (validActions.includes(p.action)) action = p.action;\n      if (validCats.includes(p.category)) category = p.category;\n      if (p.task) task = p.task;\n      if (p.date_start && dateRe.test(p.date_start)) dateStart = p.date_start;\n      if (p.date_end && dateRe.test(p.date_end)) dateEnd = p.date_end;\n      if (validPri.includes(p.priority)) priority = p.priority;\n    }\n  } catch(e) {}\n\n  const prev = tasks[i].json;\n  if (!task) task = prev.task;\n\n  // Fallback: if GLM missed dates, parse from original text\n  if (!dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb) { dateStart = fb.start; dateEnd = fb.end; }\n  }\n  // Fallback: if GLM got start but missed end, check if original has range\n  if (dateStart && !dateEnd) {\n    const fb = parseDateRange(prev.task);\n    if (fb && fb.end) dateEnd = fb.end;\n  }\n  const chatId = Number(prev.chat_id);\n\n  // Date display string\n  let dateDisplay = '';\n  if (dateStart && dateEnd) dateDisplay = ` 📅${dateStart}~${dateEnd}`;\n  else if (dateStart) dateDisplay = ` 📅${dateStart}`;\n  else if (dateEnd) dateDisplay = ` 📅${dateEnd}`;\n\n  // Build Notion body for add action\n  const notionProps = {\n    '이름': { 'title': [{ 'text': { 'content': task } }] },\n    '카테고리': { 'rich_text': [{ 'text': { 'content': category } }] }\n  };\n  if (dateStart || dateEnd) {\n    const dateObj = {};\n    if (dateStart) dateObj.start = dateStart;\n    if (dateEnd) dateObj.end = dateEnd;\n    notionProps['날짜'] = { 'date': dateObj };\n  }\n  if (priority) notionProps['우선순위'] = { 'select': { 'name': priority } };\n  const notionBody = JSON.stringify({\n    parent: { database_id: DB },\n    properties: notionProps\n  });\n\n  // Build Notion query body for list action\n  let listFilter;\n  if (category !== '미분류') {\n    listFilter = { 'and': [\n      { property: '상태', status: { does_not_equal: '완료' } },\n      { property: '카테고리', rich_text: { equals: category } }\n    ]};\n  } else {\n    listFilter = { property: '상태', status: { does_not_equal: '완료' } };\n  }\n  const listBody = JSON.stringify({ filter: listFilter });\n\n  // Build Notion search body for done action\n  const searchBody = JSON.stringify({\n    filter: {\n      'and': [\n        { property: '상태', status: { does_not_equal: '완료' } },\n        { property: '이름', title: { contains: task } }\n      ]\n    },\n    page_size: 1\n  });\n\n  output.push({ json: {\n    action, category, task, dateStart, dateEnd, dateDisplay, priority, chat_id: chatId,\n    notionBody, listBody, searchBody,\n    listLabel: category !== '미분류' ? `${category} 할 일` : '전체 할 일'\n  }});\n}\nreturn output;"
       },
       "id": "parse1",
       "name": "결과파싱",
@@ -255,7 +301,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const resp = $input.first().json;\nconst pages = resp.results || [];\nconst parsed = $('결과파싱').first().json;\nconst category = parsed.category;\nconst chatId = parsed.chat_id;\n\nif (pages.length === 0) {\n  const msg = category !== '미분류' ? `${category} 할 일이 없어!` : '할 일이 없어!';\n  return [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text: msg }) } }];\n}\n\nconst lines = pages.map((p, i) => {\n  const title = p.properties['이름']?.title?.[0]?.plain_text || '제목없음';\n  const cat = p.properties['카테고리']?.rich_text?.[0]?.plain_text || '';\n  const dateProp = p.properties['날짜']?.date;\n  let dateStr = '';\n  if (dateProp) {\n    if (dateProp.end) dateStr = ` ⏰${dateProp.start}~${dateProp.end}`;\n    else if (dateProp.start) dateStr = ` ⏰${dateProp.start}`;\n  }\n  const pri = p.properties['우선순위']?.select?.name;\n  const priStr = (pri && pri !== '보통') ? ` ⚡${pri}` : '';\n  return `${i+1}. [${cat}] ${title}${dateStr}${priStr}`;\n});\n\nconst header = category !== '미분류' ? `📋 ${category} 할 일 (${pages.length}개)` : `📋 전체 할 일 (${pages.length}개)`;\nconst text = `${header}\\n${lines.join('\\n')}`;\n\nreturn [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text }) } }];"
+        "jsCode": "const resp = $input.first().json;\nconst pages = resp.results || [];\nlet parsed;\ntry { parsed = $('결과파싱').first().json; } catch(e) { parsed = $('명령어처리').first().json; }\nconst category = parsed.category;\nconst chatId = parsed.chat_id;\nconst label = parsed.listLabel || (category !== '미분류' ? `${category} 할 일` : '전체 할 일');\n\nif (pages.length === 0) {\n  const msg = `${label}이 없어!`;\n  return [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text: msg }) } }];\n}\n\nconst lines = pages.map((p, i) => {\n  const title = p.properties['이름']?.title?.[0]?.plain_text || '제목없음';\n  const cat = p.properties['카테고리']?.rich_text?.[0]?.plain_text || '';\n  const dateProp = p.properties['날짜']?.date;\n  let dateStr = '';\n  if (dateProp) {\n    if (dateProp.end) dateStr = ` ⏰${dateProp.start}~${dateProp.end}`;\n    else if (dateProp.start) dateStr = ` ⏰${dateProp.start}`;\n  }\n  const pri = p.properties['우선순위']?.select?.name;\n  const priStr = (pri && pri !== '보통') ? ` ⚡${pri}` : '';\n  return `${i+1}. [${cat}] ${title}${dateStr}${priStr}`;\n});\n\nconst header = `📋 ${label} (${pages.length}개)`;\nconst text = `${header}\\n${lines.join('\\n')}`;\n\nreturn [{ json: { chat_id: chatId, tgBody: JSON.stringify({ chat_id: chatId, text }) } }];"
       },
       "id": "list-fmt",
       "name": "리스트포맷",
@@ -462,6 +508,35 @@
     },
     "필터+분리": {
       "main": [
+        [
+          {
+            "node": "명령어처리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "명령어처리": {
+      "main": [
+        [
+          {
+            "node": "명령어분기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "명령어분기": {
+      "main": [
+        [
+          {
+            "node": "액션라우팅",
+            "type": "main",
+            "index": 0
+          }
+        ],
         [
           {
             "node": "GLM분류",
