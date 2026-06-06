@@ -84,7 +84,7 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const data = $('오프셋저장').first().json;\nconst results = data.results || [];\nconst filtered = results.filter(r => r.message && r.message.text && r.message.from.id === 5597102671);\nif (filtered.length === 0) return [];\nreturn filtered.flatMap(r => {\n  const chatId = r.message.chat.id;\n  const lines = r.message.text.split('\\n').map(l => l.trim()).filter(l => l.length > 0);\n  return lines.map(line => ({ json: { task: line, chat_id: chatId } }));\n});"
+        "jsCode": "const data = $('오프셋저장').first().json;\nconst results = data.results || [];\nif (results.length === 0) return [];\nconst output = [];\nfor (const r of results) {\n  if (r.message && r.message.text) {\n    const chatId = r.message.chat.id;\n    const text = r.message.text;\n    const lines = text.split('\\n').map(l => l.trim()).filter(l => l.length > 0);\n    for (const line of lines) {\n      output.push({ json: { task: line, chat_id: chatId } });\n    }\n  }\n}\nreturn output;"
       },
       "id": "filt1",
       "name": "필터+분리",
@@ -251,6 +251,69 @@
     },
     {
       "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "date-check",
+              "leftValue": "={{ $('결과파싱').item.json.dateStart }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "date-if",
+      "name": "날짜확인",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1940,
+        -250
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": {
+          "mode": "list",
+          "value": "primary"
+        },
+        "start": "={{ $('결과파싱').item.json.dateStart }}",
+        "end": "={{ DateTime.fromISO($('결과파싱').item.json.dateEnd || $('결과파싱').item.json.dateStart).plus({days: 1}).toISODate() }}",
+        "additionalFields": {
+          "allday": "yes",
+          "summary": "={{ $('결과파싱').item.json.task }}"
+        }
+      },
+      "id": "gcal1",
+      "name": "GCal생성",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1940,
+        -430
+      ],
+      "continueOnFail": true,
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "a24qd1QHE0ziQhSv",
+          "name": "Google Calendar account"
+        }
+      }
+    },
+    {
+      "parameters": {
         "method": "POST",
         "url": "={{ 'https://api.telegram.org/bot' + $env.TELEGRAM_BOT_TOKEN + '/sendMessage' }}",
         "sendBody": true,
@@ -263,7 +326,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1980,
+        2140,
         -250
       ]
     },
@@ -594,6 +657,35 @@
       ]
     },
     "Notion추가": {
+      "main": [
+        [
+          {
+            "node": "날짜확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "날짜확인": {
+      "main": [
+        [
+          {
+            "node": "GCal생성",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "TG추가확인",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GCal생성": {
       "main": [
         [
           {
